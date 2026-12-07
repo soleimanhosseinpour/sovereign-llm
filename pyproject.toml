@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sovereign"
+version = "0.1.0"
+description = "Self-hosted LLM vs API: LoRA/QLoRA fine-tuning, quantization, vLLM serving and break-even cost"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "httpx>=0.27", "rouge-score>=0.1.2", "datasets>=2.20", "google-genai>=1.0"]
+
+[project.optional-dependencies]
+gpu = ["torch", "transformers>=4.46", "accelerate>=1.0", "peft>=0.13", "trl>=0.21", "bitsandbytes>=0.44",
+       "fastapi", "uvicorn"]
+vllm = ["vllm>=0.8"]
+dev = ["pytest>=8", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
