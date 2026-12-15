@@ -24,33 +24,55 @@ Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini 
 
 `bash scripts/run_all.sh` runs steps 1–4 end to end on one GPU.
 
-## Results (fill in from `results/`)
+## Results
 
-**Quality** (PubMedQA test, 500 questions)
+All runs: PubMedQA, the same prompt and the same fixed test split for every configuration;
+greedy decoding; free Colab **Tesla T4** (16 GB), so local 16-bit runs use **fp16**.
+Gemini was run on the first 100 test questions (free-tier rate limit), so the comparison with
+Gemini uses the local models' scores on that same 100-question subset.
 
-| Model | Accuracy | Macro-F1 | Gap to API | Peak GPU mem | tok/s |
-|---|---|---|---|---|---|
-| Gemini 3.5 Flash-Lite (API reference) | | | – | – | – |
-| Qwen2.5-3B 16-bit (baseline) | | | | | |
-| + LoRA (16-bit) | | | | | |
-| + QLoRA (4-bit) | | | | | |
-| base 8-bit | | | | | |
-| base 4-bit NF4 | | | | | |
+**Headline:** LoRA fine-tuning (6 minutes, under 1% of the weights) took the 3B model from
+0.25 to 0.74 accuracy and matched Gemini's accuracy on the shared subset. Gemini stays clearly
+ahead on macro-F1, i.e. it handles the rare *maybe* class better.
 
-**LoRA vs QLoRA training**
+**Quality vs the API** (first 100 test questions)
 
-| | Trainable params | Peak train memory | Train time | Final loss |
+| Model | Accuracy | Macro-F1 | Invalid outputs |
+|---|---|---|---|
+| Gemini 3.5 Flash-Lite (API reference) | 0.73 | 0.631 | 0 |
+| Qwen2.5-3B fp16, no fine-tuning | 0.22 | 0.203 | 0 |
+| Qwen2.5-3B fp16 + LoRA | **0.76** | 0.535 | 0 |
+
+With 100 questions, 0.76 vs 0.73 is within noise (roughly ±8 points): read it as *matched*,
+not *beat*.
+
+**Fine-tuning and quantization** (all 500 test questions)
+
+| Model | Accuracy | Macro-F1 | Peak GPU mem | Time for 500 questions |
 |---|---|---|---|---|
-| LoRA | | | | |
-| QLoRA | | | | |
+| Qwen2.5-3B fp16, no fine-tuning | 0.250 | 0.214 | 6.84 GB | 82 s |
+| + LoRA, fp16 base | **0.742** | 0.536 | 7.37 GB | 133 s |
+| + LoRA, 4-bit NF4 base | **0.742** | 0.530 | **3.26 GB** | 180 s |
 
-**Serving** (max 128 output tokens)
+* **Why the base model scores 0.25:** it answered *maybe* to almost every question (18 of the
+  first 20) — it hedges when unsure. Fine-tuning mainly teaches it when the abstract supports a
+  clear *yes* or *no*.
+* **4-bit:** 56% less GPU memory with no accuracy loss; on a T4 it is ~35% slower, because the
+  weights are de-quantized on the fly.
+* Answers are one word, so time per batch is dominated by reading the prompt; the
+  time-for-500-questions column is a fairer speed comparison than tokens/s here.
 
-| Server | Concurrency | req/s | out tok/s | TTFT p50 | Latency P95 | P99 |
+**LoRA training** (500 training questions, separate from the test split)
+
+| Method | Trainable params | Epochs | Effective batch | Peak train memory | Train time | Final loss |
 |---|---|---|---|---|---|---|
-| HF naive, no KV cache | 1 | | | | | |
-| HF naive, KV cache | 1 / 16 | | | | | |
-| vLLM | 1 / 16 / 64 | | | | | |
+| LoRA r=16, fp16 | 29.9M of 3.12B (0.96%) | 1 | 16 (2 × 8) | 7.35 GB | 347 s | 0.359 |
+
+Training loss fell from 0.72 to 0.19 within the epoch.
+
+**Not run yet** (code is in the repo; tables to be added when run): QLoRA training, the 8-bit
+model, the BillSum summarisation task, the serving benchmark (naive HF server vs vLLM at
+1–64 concurrent users) and the break-even cost report, which needs the serving numbers.
 
 ## Quick start
 
