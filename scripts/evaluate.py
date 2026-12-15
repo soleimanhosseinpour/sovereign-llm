@@ -1,8 +1,8 @@
 """Evaluate one model configuration on one task.
 
-  python scripts/evaluate.py --task pubmedqa --backend hf:Qwen/Qwen2.5-3B-Instruct@bf16
+  python scripts/evaluate.py --task pubmedqa --backend hf:Qwen/Qwen2.5-3B-Instruct@16bit   # bf16, fp16 on T4
   python scripts/evaluate.py --task pubmedqa --backend hf:Qwen/Qwen2.5-3B-Instruct@4bit
-  python scripts/evaluate.py --task pubmedqa --backend hf:Qwen/Qwen2.5-3B-Instruct@bf16 --adapter adapters/pubmedqa-lora
+  python scripts/evaluate.py --task pubmedqa --backend hf:Qwen/Qwen2.5-3B-Instruct@16bit --adapter adapters/pubmedqa-lora
   python scripts/evaluate.py --task pubmedqa --backend gemini                     # API reference
   python scripts/evaluate.py --task billsum  --backend vllm:Qwen/Qwen2.5-3B-Instruct --limit 300
 """
@@ -38,6 +38,7 @@ s = backend.stats
 result = {"task": a.task, "backend": backend.name, "metrics": metrics,
           "tokens_per_s": s.tokens_per_s, "gen_seconds": s.seconds, "peak_mem_gb": s.peak_mem_gb,
           "load_mem_gb": getattr(backend, "load_mem_gb", None),
+          "precision": getattr(backend, "precision", None), **s.extra,
           "samples": [{"id": e.id, "pred": p, "gold": e.target if a.task == "pubmedqa" else e.target[:300],
                        "raw": r[:500]} for e, p, r in list(zip(examples, preds, raw))[:50]]}
 name = a.name or re.sub(r"[^A-Za-z0-9._-]+", "_", backend.name)
@@ -45,3 +46,6 @@ out = Path("results", a.task, f"{name}.json")
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(result, indent=1))
 print(json.dumps({k: v for k, v in result.items() if k != "samples"}, indent=2))
+if s.extra.get("api_errors"):
+    print(f"\nWARNING: {s.extra['api_errors']} API requests failed and were scored as wrong. "
+          "Re-run with GEMINI_SLEEP_S=6 (free tier) before using these numbers.")

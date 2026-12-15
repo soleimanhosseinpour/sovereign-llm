@@ -11,11 +11,12 @@ import json
 import threading
 import time
 
-import torch
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
+
+from sovereign.backends import resolve_dtype
 
 p = argparse.ArgumentParser()
 p.add_argument("--model", default="Qwen/Qwen2.5-3B-Instruct")
@@ -24,7 +25,9 @@ p.add_argument("--no-kv-cache", action="store_true")
 a = p.parse_args()
 
 tok = AutoTokenizer.from_pretrained(a.model)
-model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="auto").eval()
+dtype, label = resolve_dtype("16bit")  # bf16, or fp16 on a T4
+print(f"[hf_server] loading {a.model} in {label}")
+model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=dtype, device_map="auto").eval()
 lock = asyncio.Lock()  # one generation at a time: no batching
 app = FastAPI()
 

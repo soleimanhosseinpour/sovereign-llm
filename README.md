@@ -16,9 +16,9 @@ Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini 
 
 | Step | What changes | What is measured | Script |
 |---|---|---|---|
-| 1. Starting point | local 3B (bf16) vs API model | quality gap | `evaluate.py` |
-| 2. Fine-tuning | **LoRA** (bf16 base) vs **QLoRA** (4-bit NF4 base), same r=16, lr, epochs, data | quality, trainable params, peak training memory, time | `train.py` |
-| 3. Quantization | bf16 → 8-bit → 4-bit NF4 | GPU memory, tokens/s, quality change | `evaluate.py --backend hf:…@4bit` |
+| 1. Starting point | local 3B (16-bit) vs API model | quality gap | `evaluate.py` |
+| 2. Fine-tuning | **LoRA** (16-bit base) vs **QLoRA** (4-bit NF4 base), same r=16, lr, epochs, data | quality, trainable params, peak training memory, time | `train.py` |
+| 3. Quantization | 16-bit → 8-bit → 4-bit NF4 | GPU memory, tokens/s, quality change | `evaluate.py --backend hf:…@4bit` |
 | 4. Serving | naive HF server (no batching, KV cache on/off) vs **vLLM** (continuous batching + PagedAttention KV cache + prefix caching) | requests/s, output tokens/s, TTFT, P50/P95/P99 latency at 1–64 concurrent users | `hf_server.py`, `bench_serving.py` |
 | 5. Business case | GPU $/h vs API $/token with *measured* throughput | break-even volume, plain-language explanation | `cost_report.py` |
 
@@ -31,8 +31,8 @@ Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini 
 | Model | Accuracy | Macro-F1 | Gap to API | Peak GPU mem | tok/s |
 |---|---|---|---|---|---|
 | Gemini 2.5 Flash (API reference) | | | – | – | – |
-| Qwen2.5-3B bf16 (baseline) | | | | | |
-| + LoRA (bf16) | | | | | |
+| Qwen2.5-3B 16-bit (baseline) | | | | | |
+| + LoRA (16-bit) | | | | | |
 | + QLoRA (4-bit) | | | | | |
 | base 8-bit | | | | | |
 | base 4-bit NF4 | | | | | |
@@ -63,8 +63,37 @@ python scripts/cost_report.py --serving results/serving/vllm.json --gpu-usd-hour
     --api-in <price per 1M input> --api-out <price per 1M output> --in-tokens 600 --out-tokens 150
 ```
 
-Colab: choose an L4 or A100 runtime, `!git clone` this repo, `!pip install -e ".[gpu,vllm]"`, then
-run the same commands. On a T4 (16 GB, no bf16) use `--backend hf:…@fp16` and the QLoRA path.
+### GPU and precision
+
+"16-bit" means **bf16** on GPUs that support it (L4, A100, RTX 30xx+) and **fp16** on the free
+Colab **T4**, chosen automatically (`--backend hf:<model>@16bit`, training, `hf_server.py`, vLLM).
+Every result file records the precision and GPU actually used; report them with the numbers.
+On a 16 GB card training uses batch 2 × gradient accumulation 8 (same effective batch of 16).
+
+### Colab (free T4)
+
+```python
+from google.colab import drive, userdata
+import os
+drive.mount('/content/drive')                                  # Colab erases files on disconnect
+os.environ["GEMINI_API_KEY"] = userdata.get("GEMINI_API_KEY")  # add the key in Colab Secrets
+os.environ["GEMINI_SLEEP_S"] = "6"                             # stay under the free-tier rate limit
+```
+```bash
+!git clone https://github.com/soleimanhosseinpour/sovereign-llm.git
+%cd sovereign-llm
+!pip install -e ".[gpu,vllm,dev]"
+!pytest
+```
+Run the steps one by one rather than `run_all.sh`, and copy `results/` and `adapters/` to Drive
+after each one. For BillSum always pass `--limit` (e.g. 200 for evaluation, 2000 for training).
+
+### Fair comparison with the API
+
+Gemini 2.5 Flash's "thinking" tokens count toward its output limit, so thinking is turned off
+for Flash models (`GEMINI_THINKING_BUDGET` overrides it). API requests that still fail are
+counted as `api_errors` in the result file and a warning is printed; re-run before using those
+numbers, because a failed request is scored as a wrong answer.
 
 ## How the cost question is answered
 

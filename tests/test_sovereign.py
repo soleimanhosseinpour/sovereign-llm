@@ -49,3 +49,22 @@ def test_run_load_counts_and_percentiles():
     r = asyncio.run(run_load(fake_send, ["a", "bb", "ccc", "dddd"], concurrency=2))
     assert r["requests"] == 4 and r["errors"] == 0 and r["latency_p50_s"] > 0
     assert r["output_tokens_per_s"] > 0
+
+
+def test_precision_falls_back_to_fp16_on_t4(monkeypatch):
+    """T4 = compute capability 7.5: '16bit' and 'bf16' must become fp16; L4 (8.9) keeps bf16."""
+    import sys
+    import types
+
+    from sovereign.backends import resolve_dtype
+
+    def fake_torch(major):
+        cuda = types.SimpleNamespace(is_available=lambda: True, get_device_capability=lambda: (major, 5))
+        return types.SimpleNamespace(cuda=cuda, float16="fp16-dtype", bfloat16="bf16-dtype")
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(7))
+    assert resolve_dtype("16bit") == ("fp16-dtype", "fp16")
+    assert resolve_dtype("bf16") == ("fp16-dtype", "fp16")
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(8))
+    assert resolve_dtype("16bit") == ("bf16-dtype", "bf16")
+    assert resolve_dtype("fp16") == ("fp16-dtype", "fp16")
