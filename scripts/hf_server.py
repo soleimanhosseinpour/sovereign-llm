@@ -27,7 +27,7 @@ a = p.parse_args()
 tok = AutoTokenizer.from_pretrained(a.model)
 dtype, label = resolve_dtype("16bit")  # bf16, or fp16 on a T4
 print(f"[hf_server] loading {a.model} in {label}")
-model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=dtype, device_map="auto").eval()
+model = AutoModelForCausalLM.from_pretrained(a.model, dtype=dtype, device_map="auto").eval()
 lock = asyncio.Lock()  # one generation at a time: no batching
 app = FastAPI()
 

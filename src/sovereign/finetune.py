@@ -11,6 +11,7 @@ instead; the adapters themselves are kept in fp32 by PEFT, so this is stable.
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -45,6 +46,11 @@ def train(model_id: str, examples: list[Example], out_dir: str, method: str = "l
     if grad_accum is None:
         grad_accum = 16 // batch_size
 
+    # warm up over the first 3% of optimizer steps (an integer works in every transformers version;
+    # warmup_ratio was removed in transformers 5)
+    steps_per_epoch = math.ceil(len(examples) / (batch_size * grad_accum))
+    warmup_steps = max(1, round(0.03 * steps_per_epoch * epochs))
+
     tok = AutoTokenizer.from_pretrained(model_id)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
@@ -55,13 +61,13 @@ def train(model_id: str, examples: list[Example], out_dir: str, method: str = "l
         model = AutoModelForCausalLM.from_pretrained(model_id, quantization_config=bnb, device_map="auto")
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     else:
-        model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=half, device_map="auto")
+        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=half, device_map="auto")
 
     peft_cfg = LoraConfig(r=r, lora_alpha=alpha, lora_dropout=0.05, target_modules=TARGET_MODULES,
                           task_type="CAUSAL_LM")
     cfg = SFTConfig(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=batch_size,
                     gradient_accumulation_steps=grad_accum, learning_rate=lr, lr_scheduler_type="cosine",
-                    warmup_ratio=0.03, logging_steps=10, save_strategy="no", bf16=use_bf16, fp16=not use_bf16,
+                    warmup_steps=warmup_steps, logging_steps=10, save_strategy="no", bf16=use_bf16, fp16=not use_bf16,
                     gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
                     max_length=max_len, report_to=[], seed=42)
     trainer = SFTTrainer(model=model, args=cfg, train_dataset=Dataset.from_list(to_chat_records(examples)),

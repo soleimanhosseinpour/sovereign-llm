@@ -77,7 +77,7 @@ class HFBackend(Backend):
                 bnb_4bit_compute_dtype=half)
             label = "4bit"
         elif quant in ("16bit", "bf16", "fp16"):
-            kw["torch_dtype"], label = resolve_dtype(quant)
+            kw["dtype"], label = resolve_dtype(quant)
         else:
             raise ValueError(f"unknown precision {quant!r}: use 16bit, bf16, fp16, 8bit or 4bit")
         self.precision = label
