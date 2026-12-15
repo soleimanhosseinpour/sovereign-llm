@@ -146,37 +146,53 @@ class VLLMBackend(Backend):
         return [r.outputs[0].text for r in res]
 
 
-class GeminiBackend(Backend):
-    """API reference. Two details matter for a fair comparison:
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
-    * Gemini 2.5 Flash "thinks" before answering and those tokens count toward
-      max_output_tokens, so a short limit can return an empty answer. Thinking is turned off
-      for Flash models (the local model doesn't think either). Set GEMINI_THINKING_BUDGET to
-      change it.
+
+class GeminiBackend(Backend):
+    """API reference (default: gemini-3.5-flash-lite; set GEMINI_MODEL to change it).
+
+    Details that matter for a fair comparison:
+
+    * Thinking models spend output tokens on reasoning before answering, so a short limit can
+      return an empty answer. Gemini 2.5 Flash models get thinking_budget=0 (GEMINI_THINKING_BUDGET
+      overrides it); newer models keep their default thinking and get a large output limit.
+      Set GEMINI_THINKING_LEVEL (e.g. "low") to change that for Gemini 3+ models.
     * A request that still fails after retries is scored as a wrong answer, so failures are
       counted in stats.extra["api_errors"] and reported. On the free tier set GEMINI_SLEEP_S
       (e.g. 6) to stay under the per-minute limit.
+    * Errors that retrying cannot fix (wrong model name, bad key) stop the run at once.
     """
 
     def __init__(self, model: str | None = None, sleep_s: float | None = None):
         from google import genai
 
         self.client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model = model or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self.name = f"api/{self.model}"
         self.sleep_s = float(os.environ.get("GEMINI_SLEEP_S", "0")) if sleep_s is None else sleep_s
         budget = os.environ.get("GEMINI_THINKING_BUDGET")
-        self.thinking_budget = int(budget) if budget is not None else (0 if "flash" in self.model else None)
+        is_25_flash = "2.5" in self.model and "flash" in self.model
+        self.thinking_budget = int(budget) if budget is not None else (0 if is_25_flash else None)
+        self.thinking_level = os.environ.get("GEMINI_THINKING_LEVEL")
         self.stats = GenStats(extra={"api_errors": 0, "empty_answers": 0})
 
-    def generate(self, prompts: list[str], max_new_tokens: int) -> list[str]:
+    def _config(self, max_new_tokens: int):
         from google.genai import types
 
-        cfg_kw = {}
+        think = {}
         if self.thinking_budget is not None:
-            cfg_kw["thinking_config"] = types.ThinkingConfig(thinking_budget=self.thinking_budget)
-        cfg = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.0,
-                                          max_output_tokens=max(max_new_tokens, 64) * 4, **cfg_kw)
+            think["thinking_budget"] = self.thinking_budget
+        if self.thinking_level:
+            think["thinking_level"] = self.thinking_level
+        kw = {"thinking_config": types.ThinkingConfig(**think)} if think else {}
+        # with thinking left on, leave plenty of room so the answer itself is never cut off
+        limit = max(max_new_tokens, 64) * 4 if self.thinking_budget == 0 else max(max_new_tokens * 4, 4096)
+        return types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.0,
+                                           max_output_tokens=limit, **kw)
+
+    def generate(self, prompts: list[str], max_new_tokens: int) -> list[str]:
+        cfg = self._config(max_new_tokens)
         outs = []
         t0 = time.perf_counter()
         for i, p in enumerate(prompts):
@@ -190,7 +206,11 @@ class GeminiBackend(Backend):
                     um = getattr(r, "usage_metadata", None)
                     self.stats.output_tokens += getattr(um, "candidates_token_count", 0) or 0
                     break
-                except Exception as e:  # noqa: BLE001 - retry any transient API error
+                except Exception as e:
+                    code = getattr(e, "code", None)
+                    if isinstance(code, int) and 400 <= code < 500 and code not in (408, 429):
+                        raise SystemExit(f"[gemini] stopping: error {code} cannot be fixed by retrying "
+                                         f"(check GEMINI_MODEL and GEMINI_API_KEY): {str(e)[:300]}") from e
                     if attempt == 5:
                         outs.append("")
                         self.stats.extra["api_errors"] += 1

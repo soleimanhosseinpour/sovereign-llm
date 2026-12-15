@@ -68,3 +68,15 @@ def test_precision_falls_back_to_fp16_on_t4(monkeypatch):
     monkeypatch.setitem(sys.modules, "torch", fake_torch(8))
     assert resolve_dtype("16bit") == ("bf16-dtype", "bf16")
     assert resolve_dtype("fp16") == ("fp16-dtype", "fp16")
+
+
+def test_gemini_config_keeps_room_for_thinking(monkeypatch):
+    from sovereign.backends import GeminiBackend
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    g = GeminiBackend()
+    assert g.model == "gemini-3.5-flash-lite" and g.thinking_budget is None
+    assert g._config(8).max_output_tokens >= 4096
+    old = GeminiBackend("gemini-2.5-flash")
+    cfg = old._config(8)
+    assert cfg.thinking_config.thinking_budget == 0 and cfg.max_output_tokens == 256

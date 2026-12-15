@@ -10,7 +10,7 @@ fine-tuning, quantization and a proper serving engine close the gap.
 | Biomedical QA (yes / no / maybe) | [PubMedQA](https://huggingface.co/datasets/qiaojin/PubMedQA) `pqa_labeled` (1,000 expert-labelled; fixed 500/500 split) | accuracy, macro-F1, invalid-output rate |
 | Bill summarisation | [BillSum](https://huggingface.co/datasets/FiscalNote/billsum) (US Congress bills) | ROUGE-1/2/Lsum |
 
-Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini 2.5 Flash via API.
+Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini via API (default `gemini-3.5-flash-lite`; set `GEMINI_MODEL`).
 
 ## Experiment plan → scripts
 
@@ -30,7 +30,7 @@ Default local model: `Qwen/Qwen2.5-3B-Instruct` (Apache-2.0). Reference: Gemini 
 
 | Model | Accuracy | Macro-F1 | Gap to API | Peak GPU mem | tok/s |
 |---|---|---|---|---|---|
-| Gemini 2.5 Flash (API reference) | | | – | – | – |
+| Gemini 3.5 Flash-Lite (API reference) | | | – | – | – |
 | Qwen2.5-3B 16-bit (baseline) | | | | | |
 | + LoRA (16-bit) | | | | | |
 | + QLoRA (4-bit) | | | | | |
@@ -90,8 +90,10 @@ after each one. For BillSum always pass `--limit` (e.g. 200 for evaluation, 2000
 
 ### Fair comparison with the API
 
-Gemini 2.5 Flash's "thinking" tokens count toward its output limit, so thinking is turned off
-for Flash models (`GEMINI_THINKING_BUDGET` overrides it). API requests that still fail are
+Gemini's "thinking" tokens count toward its output limit, so a short limit can return an empty
+answer. Gemini 2.5 Flash gets thinking turned off (`GEMINI_THINKING_BUDGET` overrides it); newer
+models keep their default thinking with a large output limit (`GEMINI_THINKING_LEVEL` changes it).
+Errors that retrying can't fix (wrong model name, bad key) stop the run immediately. API requests that still fail are
 counted as `api_errors` in the result file and a warning is printed; re-run before using those
 numbers, because a failed request is scored as a wrong answer.
 
